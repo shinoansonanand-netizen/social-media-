@@ -1,0 +1,806 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated to the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "activeBusinessId": { "type": "string", "maxLength": 128 },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "theme", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Permanent parent organization identity (The Orbit Haus) owning SocialPulse AI.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "platformName": { "type": "string", "maxLength": 120 },
+        "superAdminUid": { "type": "string", "maxLength": 128 },
+        "superAdminEmail": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "platformName", "superAdminEmail", "createdAt", "updatedAt"]
+    },
+    "OrgMember": {
+      "title": "OrgMember",
+      "description": "The Orbit Haus agency team member or restricted client viewer with enforced 7-tier RBAC and project assignments.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "title": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "agency_admin", "account_manager", "content_creator", "designer", "analyst", "client_viewer"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "assignedBusinessIds": { "type": "array" },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "invitedFromId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "status", "organizationId", "createdAt", "updatedAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Centralized non-secret service configuration managed exclusively by The Orbit Haus Super Admin.",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "organizationName": { "type": "string", "maxLength": 120 },
+        "platformName": { "type": "string", "maxLength": 120 },
+        "geminiTextModel": { "type": "string", "maxLength": 80 },
+        "geminiTtsModel": { "type": "string", "maxLength": 80 },
+        "imageEngineMode": { "type": "string", "maxLength": 80 },
+        "videoEngineMode": { "type": "string", "maxLength": 80 },
+        "defaultRequireHumanApproval": { "type": "boolean" },
+        "allowAutoPublishGlobally": { "type": "boolean" },
+        "monthlyAiBudgetUsd": { "type": "number" },
+        "updatedByEmail": { "type": "string", "maxLength": 254 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationId", "organizationName", "platformName", "defaultRequireHumanApproval", "allowAutoPublishGlobally", "updatedAt"]
+    },
+    "AIUsageLog": {
+      "title": "AIUsageLog",
+      "description": "Append-only AI generation usage and estimated cost record for The Orbit Haus oversight.",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "operation": { "type": "string", "maxLength": 80 },
+        "model": { "type": "string", "maxLength": 80 },
+        "estimatedInputTokens": { "type": "number" },
+        "estimatedOutputTokens": { "type": "number" },
+        "estimatedCostUsd": { "type": "number" },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationId", "operation", "model", "estimatedCostUsd", "actorUid", "actorEmail", "createdAt"]
+    },
+    "SystemAuditLog": {
+      "title": "SystemAuditLog",
+      "description": "Append-only agency-wide system activity and governance audit trail for The Orbit Haus.",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "businessName": { "type": "string", "maxLength": 120 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "maxLength": 120 },
+        "resourceType": { "type": "string", "maxLength": 80 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationId", "actorUid", "actorEmail", "action", "resourceType", "createdAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "An isolated client project workspace owned by The Orbit Haus organization.",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "organizationName": { "type": "string", "maxLength": 120 },
+        "assignedMemberUids": { "type": "array" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "location": { "type": "string", "maxLength": 120 },
+        "contactInfo": { "type": "string", "maxLength": 300 },
+        "productsAndServices": { "type": "string", "maxLength": 1500 },
+        "uniqueSellingPoints": { "type": "string", "maxLength": 1000 },
+        "targetAudience": { "type": "string", "maxLength": 600 },
+        "mainCompetitors": { "type": "string", "maxLength": 600 },
+        "marketingObjectives": { "type": "array" },
+        "brandTone": { "type": "string", "maxLength": 200 },
+        "primaryColor": { "type": "string", "maxLength": 24 },
+        "secondaryColor": { "type": "string", "maxLength": 24 },
+        "typographyPreference": { "type": "string", "maxLength": 120 },
+        "visualStyle": { "type": "string", "maxLength": 120 },
+        "logoDataUrl": { "type": "string", "maxLength": 200000 },
+        "logoDriveFileId": { "type": "string", "maxLength": 128 },
+        "logoDriveFileName": { "type": "string", "maxLength": 200 },
+        "logoDriveMimeType": { "type": "string", "maxLength": 100 },
+        "logoMigrationStatus": { "type": "string", "enum": ["legacy", "migrated", "verified", "cleaned", "failed"] },
+        "brandGuidelinesNotes": { "type": "string", "maxLength": 2000 },
+        "website": { "type": "string", "maxLength": 300 },
+        "projectStatus": { "type": "string", "enum": ["active", "archived", "suspended"] },
+        "demoMode": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "demoMode", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ClientBrandProfile": {
+      "title": "ClientBrandProfile",
+      "description": "Persistent AI-learned Brand Knowledge Profile isolated per client project.",
+      "type": "object",
+      "properties": {
+        "brandSummary": { "type": "string", "maxLength": 2500 },
+        "brandPersonality": { "type": "array" },
+        "positioningStatement": { "type": "string", "maxLength": 1000 },
+        "audiencePersona": { "type": "string", "maxLength": 1500 },
+        "coreOfferings": { "type": "array" },
+        "messagingPillars": { "type": "array" },
+        "visualDirectionRules": { "type": "string", "maxLength": 1500 },
+        "contentThemes": { "type": "array" },
+        "competitiveDifferentiators": { "type": "array" },
+        "dosAndDonts": { "type": "object" },
+        "analyzedAssetCount": { "type": "number" },
+        "analyzedAt": { "type": "string", "maxLength": 64 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["brandSummary", "positioningStatement", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ClientAsset": {
+      "title": "ClientAsset",
+      "description": "Client-specific brand asset (logo, product photo, service photo, guidelines, reference image, video clip).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "assetType": { "type": "string", "enum": ["logo", "brand_guideline", "product_photo", "service_photo", "reference_image", "business_video", "marketing_material"] },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "dataUrl": { "type": "string", "maxLength": 350000 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "driveFileId": { "type": "string", "maxLength": 128 },
+        "driveFolderId": { "type": "string", "maxLength": 128 },
+        "driveFileName": { "type": "string", "maxLength": 200 },
+        "fileSize": { "type": "number" },
+        "checksumSha256": { "type": "string", "maxLength": 128 },
+        "storageProvider": { "type": "string", "enum": ["google_drive", "legacy_base64"] },
+        "migrationStatus": { "type": "string", "enum": ["legacy", "migrated", "verified", "cleaned", "failed"] },
+        "extractedText": { "type": "string", "maxLength": 15000 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "assetType", "mimeType", "ownerId", "createdAt"]
+    },
+    "GeneratedPost": {
+      "title": "GeneratedPost",
+      "description": "AI Content Factory generated post with visual design specs, multi-variant captions, Drive assets, approval workflow, and calendar scheduling.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "contentType": { "type": "string", "enum": ["static_post", "carousel", "short_video", "story"] },
+        "subType": { "type": "string", "maxLength": 80 },
+        "platform": { "type": "string", "enum": ["instagram", "facebook", "youtube", "linkedin", "tiktok", "x"] },
+        "dimensionPreset": { "type": "string", "maxLength": 40 },
+        "objective": { "type": "string", "maxLength": 200 },
+        "topic": { "type": "string", "maxLength": 300 },
+        "language": { "type": "string", "maxLength": 40 },
+        "hook": { "type": "string", "maxLength": 400 },
+        "cta": { "type": "string", "maxLength": 300 },
+        "hashtags": { "type": "array" },
+        "captions": { "type": "object" },
+        "activeCaptionVariant": { "type": "string", "maxLength": 40 },
+        "designSpec": { "type": "object" },
+        "designVariations": { "type": "array" },
+        "selectedVariationIndex": { "type": "number" },
+        "carouselSlides": { "type": "array" },
+        "storyInteractive": { "type": "object" },
+        "customImageDataUrl": { "type": "string", "maxLength": 300000 },
+        "renderedImageDriveFileId": { "type": "string", "maxLength": 128 },
+        "renderedImageFileName": { "type": "string", "maxLength": 200 },
+        "renderedImageSize": { "type": "number" },
+        "carouselSlideDriveFileIds": { "type": "array" },
+        "carouselZipDriveFileId": { "type": "string", "maxLength": 128 },
+        "carouselZipFileName": { "type": "string", "maxLength": 200 },
+        "storageProvider": { "type": "string", "enum": ["google_drive", "legacy_base64"] },
+        "migrationStatus": { "type": "string", "enum": ["legacy", "migrated", "verified", "cleaned", "failed"] },
+        "status": { "type": "string", "enum": ["ai_generating", "draft", "ready_for_review", "approved", "scheduled", "published", "failed"] },
+        "revisionNotes": { "type": "string", "maxLength": 1000 },
+        "scheduledDate": { "type": "string", "maxLength": 32 },
+        "scheduledTime": { "type": "string", "maxLength": 16 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "externalPostId": { "type": "string", "maxLength": 200 },
+        "publishError": { "type": "string", "maxLength": 600 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "contentType", "platform", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "GeneratedVideo": {
+      "title": "GeneratedVideo",
+      "description": "AI Video Studio job containing concept, script, scene storyboard, subtitles, voice-over metadata, Google Drive file references, and render status.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "platform": { "type": "string", "enum": ["instagram", "facebook", "youtube", "linkedin", "tiktok", "x"] },
+        "videoType": { "type": "string", "maxLength": 80 },
+        "topic": { "type": "string", "maxLength": 300 },
+        "objective": { "type": "string", "maxLength": 200 },
+        "durationSeconds": { "type": "number" },
+        "aspectRatio": { "type": "string", "enum": ["9:16", "16:9", "1:1"] },
+        "language": { "type": "string", "maxLength": 40 },
+        "style": { "type": "string", "maxLength": 80 },
+        "concept": { "type": "string", "maxLength": 1000 },
+        "openingHook": { "type": "string", "maxLength": 400 },
+        "fullScript": { "type": "string", "maxLength": 5000 },
+        "endingCta": { "type": "string", "maxLength": 300 },
+        "scenes": { "type": "array" },
+        "subtitlesSrt": { "type": "string", "maxLength": 8000 },
+        "captions": { "type": "object" },
+        "hashtags": { "type": "array" },
+        "renderEngine": { "type": "string", "maxLength": 80 },
+        "voiceOverIncluded": { "type": "boolean" },
+        "videoDriveFileId": { "type": "string", "maxLength": 128 },
+        "videoFileName": { "type": "string", "maxLength": 200 },
+        "videoMimeType": { "type": "string", "maxLength": 100 },
+        "videoFileSize": { "type": "number" },
+        "audioDriveFileId": { "type": "string", "maxLength": 128 },
+        "audioFileName": { "type": "string", "maxLength": 200 },
+        "subtitleDriveFileId": { "type": "string", "maxLength": 128 },
+        "subtitleFileName": { "type": "string", "maxLength": 200 },
+        "storageProvider": { "type": "string", "enum": ["google_drive", "local_session"] },
+        "status": { "type": "string", "enum": ["queued", "generating_script", "rendering", "draft", "ready_for_review", "approved", "scheduled", "published", "failed"] },
+        "revisionNotes": { "type": "string", "maxLength": 1000 },
+        "scheduledDate": { "type": "string", "maxLength": 32 },
+        "scheduledTime": { "type": "string", "maxLength": 16 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "externalPostId": { "type": "string", "maxLength": 200 },
+        "publishError": { "type": "string", "maxLength": 600 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "platform", "videoType", "topic", "durationSeconds", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "PublishingJob": {
+      "title": "PublishingJob",
+      "description": "Idempotent publishing execution log tracking retries, platform confirmation IDs, and API capability feedback.",
+      "type": "object",
+      "properties": {
+        "contentId": { "type": "string", "maxLength": 128 },
+        "contentKind": { "type": "string", "enum": ["post", "video"] },
+        "platform": { "type": "string", "enum": ["instagram", "facebook", "youtube", "linkedin", "tiktok", "x"] },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["queued", "publishing", "published", "manual_export_required", "failed"] },
+        "attempts": { "type": "number" },
+        "externalPostId": { "type": "string", "maxLength": 200 },
+        "message": { "type": "string", "maxLength": 800 },
+        "scheduledFor": { "type": "string", "maxLength": 64 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["contentId", "contentKind", "platform", "idempotencyKey", "status", "attempts", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AutomationSettings": {
+      "title": "AutomationSettings",
+      "description": "Per-client automation and approval workflow toggles.",
+      "type": "object",
+      "properties": {
+        "autoContentGeneration": { "type": "boolean" },
+        "autoCaptionGeneration": { "type": "boolean" },
+        "autoHashtagGeneration": { "type": "boolean" },
+        "autoCalendarGeneration": { "type": "boolean" },
+        "scheduledAnalyticsSync": { "type": "boolean" },
+        "aiPerformanceAnalysis": { "type": "boolean" },
+        "autoContentSuggestions": { "type": "boolean" },
+        "requireHumanApproval": { "type": "boolean" },
+        "autoPublishEnabled": { "type": "boolean" },
+        "defaultLanguage": { "type": "string", "maxLength": 40 },
+        "postingCadencePerWeek": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requireHumanApproval", "autoPublishEnabled", "ownerId", "createdAt", "updatedAt"]
+    },
+    "BusinessMember": {
+      "title": "BusinessMember",
+      "description": "Role-based access membership record for a business workspace.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin", "manager", "analyst", "viewer"] },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "ownerId", "createdAt", "updatedAt"]
+    },
+    "SocialAccount": {
+      "title": "SocialAccount",
+      "description": "A connected or imported social media account belonging to a business.",
+      "type": "object",
+      "properties": {
+        "platform": { "type": "string", "enum": ["instagram", "facebook", "youtube", "linkedin", "tiktok", "x"] },
+        "accountName": { "type": "string", "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 120 },
+        "profileImage": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["connected", "reauth_required", "disconnected", "demo"] },
+        "dataSource": { "type": "string", "enum": ["oauth_api", "csv_import", "manual_entry", "demo_sample"] },
+        "lastSyncedAt": { "type": "string", "maxLength": 64 },
+        "followers": { "type": "number" },
+        "grantedPermissions": { "type": "array" },
+        "availableMetrics": { "type": "array" },
+        "unavailableMetrics": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["platform", "accountName", "username", "status", "dataSource", "followers", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AnalyticsSnapshot": {
+      "title": "AnalyticsSnapshot",
+      "description": "Historical daily/periodic analytics snapshot for a connected social account.",
+      "type": "object",
+      "properties": {
+        "accountId": { "type": "string", "maxLength": 128 },
+        "platform": { "type": "string", "enum": ["instagram", "facebook", "youtube", "linkedin", "tiktok", "x"] },
+        "date": { "type": "string", "maxLength": 20 },
+        "dataSource": { "type": "string", "enum": ["oauth_api", "csv_import", "manual_entry", "demo_sample"] },
+        "followers": { "type": "number" },
+        "followerChange": { "type": "number" },
+        "reach": { "type": "number" },
+        "impressions": { "type": "number" },
+        "engagement": { "type": "number" },
+        "likes": { "type": "number" },
+        "comments": { "type": "number" },
+        "shares": { "type": "number" },
+        "saves": { "type": "number" },
+        "videoViews": { "type": "number" },
+        "watchTimeMinutes": { "type": "number" },
+        "profileVisits": { "type": "number" },
+        "websiteClicks": { "type": "number" },
+        "engagementRate": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["accountId", "platform", "date", "dataSource", "followers", "reach", "impressions", "engagement", "ownerId", "createdAt"]
+    },
+    "SocialPost": {
+      "title": "SocialPost",
+      "description": "Individual social media post with metrics and optional AI performance breakdown.",
+      "type": "object",
+      "properties": {
+        "accountId": { "type": "string", "maxLength": 128 },
+        "platform": { "type": "string", "enum": ["instagram", "facebook", "youtube", "linkedin", "tiktok", "x"] },
+        "title": { "type": "string", "maxLength": 240 },
+        "caption": { "type": "string", "maxLength": 2500 },
+        "format": { "type": "string", "maxLength": 60 },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "mediaUrl": { "type": "string", "maxLength": 500 },
+        "dataSource": { "type": "string", "enum": ["oauth_api", "csv_import", "manual_entry", "demo_sample"] },
+        "views": { "type": "number" },
+        "reach": { "type": "number" },
+        "impressions": { "type": "number" },
+        "likes": { "type": "number" },
+        "comments": { "type": "number" },
+        "shares": { "type": "number" },
+        "saves": { "type": "number" },
+        "engagementRate": { "type": "number" },
+        "aiAnalysis": { "type": "object" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["accountId", "platform", "title", "caption", "format", "publishedAt", "dataSource", "likes", "comments", "engagementRate", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Competitor": {
+      "title": "Competitor",
+      "description": "Manually added or publicly observed competitor profile for comparative benchmarking.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "maxLength": 120 },
+        "platform": { "type": "string", "enum": ["instagram", "facebook", "youtube", "linkedin", "tiktok", "x"] },
+        "profileUrl": { "type": "string", "maxLength": 500 },
+        "username": { "type": "string", "maxLength": 120 },
+        "dataSource": { "type": "string", "enum": ["oauth_api", "manual_entry", "demo_sample"] },
+        "followers": { "type": "number" },
+        "postingFrequencyPerWeek": { "type": "number" },
+        "publicEngagementRate": { "type": "number" },
+        "contentThemes": { "type": "array" },
+        "hashtagPatterns": { "type": "array" },
+        "positioning": { "type": "string", "maxLength": 600 },
+        "brandMessaging": { "type": "string", "maxLength": 600 },
+        "unavailableMetrics": { "type": "array" },
+        "aiComparison": { "type": "object" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessName", "platform", "username", "dataSource", "followers", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AudienceProfile": {
+      "title": "AudienceProfile",
+      "description": "Ideal customer profile or available platform audience demographic snapshot.",
+      "type": "object",
+      "properties": {
+        "profileType": { "type": "string", "enum": ["icp", "platform_snapshot"] },
+        "platform": { "type": "string", "maxLength": 40 },
+        "dataSource": { "type": "string", "enum": ["oauth_api", "csv_import", "manual_entry", "demo_sample"] },
+        "ageRange": { "type": "string", "maxLength": 120 },
+        "genderFocus": { "type": "string", "maxLength": 120 },
+        "locations": { "type": "array" },
+        "interests": { "type": "array" },
+        "painPoints": { "type": "string", "maxLength": 1000 },
+        "demographicsData": { "type": "object" },
+        "aiGapAnalysis": { "type": "object" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["profileType", "platform", "dataSource", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ContentIdea": {
+      "title": "ContentIdea",
+      "description": "AI-generated or saved content strategy item on the business content calendar.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "objective": { "type": "string", "maxLength": 200 },
+        "targetAudience": { "type": "string", "maxLength": 240 },
+        "hook": { "type": "string", "maxLength": 400 },
+        "caption": { "type": "string", "maxLength": 2500 },
+        "cta": { "type": "string", "maxLength": 300 },
+        "hashtags": { "type": "array" },
+        "platform": { "type": "string", "enum": ["instagram", "facebook", "youtube", "linkedin", "tiktok", "x"] },
+        "format": { "type": "string", "maxLength": 60 },
+        "contentPillar": { "type": "string", "maxLength": 80 },
+        "creativeDirection": { "type": "string", "maxLength": 800 },
+        "bestTimeToTest": { "type": "string", "maxLength": 120 },
+        "scheduledDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["draft", "scheduled", "published"] },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "objective", "hook", "caption", "platform", "format", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "Marketing campaign with tracked metrics and AI optimization insights.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "objective": { "type": "string", "maxLength": 200 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "endDate": { "type": "string", "maxLength": 32 },
+        "targetAudience": { "type": "string", "maxLength": 400 },
+        "platforms": { "type": "array" },
+        "budget": { "type": "number" },
+        "status": { "type": "string", "enum": ["planned", "active", "paused", "completed"] },
+        "postsPublished": { "type": "number" },
+        "reach": { "type": "number" },
+        "engagement": { "type": "number" },
+        "clicks": { "type": "number" },
+        "leads": { "type": "number" },
+        "conversions": { "type": "number" },
+        "dataSource": { "type": "string", "enum": ["oauth_api", "csv_import", "manual_entry", "demo_sample"] },
+        "aiOptimization": { "type": "object" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "objective", "startDate", "endDate", "budget", "status", "dataSource", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AIRecommendation": {
+      "title": "AIRecommendation",
+      "description": "Saved AI Growth Advisor audit including transparent Growth Score and prioritized recommendations.",
+      "type": "object",
+      "properties": {
+        "growthScore": { "type": "number" },
+        "scoreFactors": { "type": "object" },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "recommendations": { "type": "array" },
+        "dataSourceContext": { "type": "string", "maxLength": 120 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["growthScore", "summary", "recommendations", "ownerId", "createdAt"]
+    },
+    "AIConversation": {
+      "title": "AIConversation",
+      "description": "Conversational AI Social Media Advisor thread for a business.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AIConversationMessage": {
+      "title": "AIConversationMessage",
+      "description": "Individual user or AI message inside a conversation thread.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "maxLength": 8000 },
+        "dataContextSummary": { "type": "string", "maxLength": 400 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "content", "ownerId", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Generated agency/client social media report ready for PDF and CSV export.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "reportType": { "type": "string", "enum": ["weekly", "monthly", "quarterly", "custom", "competitor", "campaign"] },
+        "dateRangeStart": { "type": "string", "maxLength": 32 },
+        "dateRangeEnd": { "type": "string", "maxLength": 32 },
+        "executiveSummary": { "type": "string", "maxLength": 3000 },
+        "metricsSnapshot": { "type": "object" },
+        "aiInsights": { "type": "array" },
+        "nextSteps": { "type": "array" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "reportType", "dateRangeStart", "dateRangeEnd", "executiveSummary", "ownerId", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Sync status, token reconnection, or report notifications for a business.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 600 },
+        "severity": { "type": "string", "enum": ["info", "warning", "error", "success"] },
+        "read": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "message", "severity", "read", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and action audit trail for a business workspace.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "action": { "type": "string", "maxLength": 120 },
+        "resourceType": { "type": "string", "maxLength": 80 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 500 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "action", "resourceType", "ownerId", "createdAt"]
+    },
+    "DriveConfig": {
+      "title": "DriveConfig",
+      "description": "Non-secret Google Drive storage configuration and root/system folder IDs managed by The Orbit Haus Super Admin.",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "expectedOwnerEmail": { "type": "string", "maxLength": 254 },
+        "connectedEmail": { "type": "string", "maxLength": 254 },
+        "rootFolderId": { "type": "string", "maxLength": 128 },
+        "rootFolderUrl": { "type": "string", "maxLength": 300 },
+        "rootFolderName": { "type": "string", "maxLength": 160 },
+        "rootFolderVerified": { "type": "boolean" },
+        "systemFolderId": { "type": "string", "maxLength": 128 },
+        "migrationLogsFolderId": { "type": "string", "maxLength": 128 },
+        "auditExportsFolderId": { "type": "string", "maxLength": 128 },
+        "backupsFolderId": { "type": "string", "maxLength": 128 },
+        "clientsFolderId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["disconnected", "connected", "reauth_required"] },
+        "lastVerifiedAt": { "type": "string", "maxLength": 64 },
+        "lastQuotaBytes": { "type": "number" },
+        "lastQuotaLimitBytes": { "type": "number" },
+        "updatedByEmail": { "type": "string", "maxLength": 254 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationId", "expectedOwnerEmail", "rootFolderId", "rootFolderUrl", "rootFolderVerified", "status", "updatedAt"]
+    },
+    "ClientDriveFolderMap": {
+      "title": "ClientDriveFolderMap",
+      "description": "Isolated per-client Google Drive subfolder ID mapping under SocialPulse AI/Clients/{businessId}.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "maxLength": 128 },
+        "clientRootFolderId": { "type": "string", "maxLength": 128 },
+        "brandAssets": { "type": "string", "maxLength": 128 },
+        "brandGuidelines": { "type": "string", "maxLength": 128 },
+        "products": { "type": "string", "maxLength": 128 },
+        "services": { "type": "string", "maxLength": 128 },
+        "generatedImages": { "type": "string", "maxLength": 128 },
+        "carousels": { "type": "string", "maxLength": 128 },
+        "stories": { "type": "string", "maxLength": 128 },
+        "videos": { "type": "string", "maxLength": 128 },
+        "audio": { "type": "string", "maxLength": 128 },
+        "subtitles": { "type": "string", "maxLength": 128 },
+        "campaigns": { "type": "string", "maxLength": 128 },
+        "reports": { "type": "string", "maxLength": 128 },
+        "exports": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "clientRootFolderId", "brandAssets", "brandGuidelines", "products", "services", "generatedImages", "carousels", "stories", "videos", "audio", "subtitles", "campaigns", "reports", "exports", "ownerId", "createdAt", "updatedAt"]
+    },
+    "DriveMigrationJob": {
+      "title": "DriveMigrationJob",
+      "description": "Resumable Base64-to-Google-Drive migration job tracker owned by The Orbit Haus Super Admin.",
+      "type": "object",
+      "properties": {
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["idle", "scanning", "running", "paused", "completed", "failed"] },
+        "totalCandidates": { "type": "number" },
+        "processedCount": { "type": "number" },
+        "migratedCount": { "type": "number" },
+        "verifiedCount": { "type": "number" },
+        "skippedCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "cleanedCount": { "type": "number" },
+        "lastProcessedKey": { "type": "string", "maxLength": 200 },
+        "startedByEmail": { "type": "string", "maxLength": 254 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "errors": { "type": "array" },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationId", "status", "totalCandidates", "processedCount", "migratedCount", "verifiedCount", "skippedCount", "failedCount", "cleanedCount", "startedByEmail", "startedAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Permanent parent organization identity (The Orbit Haus)."
+    },
+    "/orgMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/OrgMember" },
+      "description": "The Orbit Haus 7-tier RBAC directory and client project assignments."
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Centralized non-secret service configuration controlled by The Orbit Haus Super Admin."
+    },
+    "/driveConfig/{configId}": {
+      "schema": { "$ref": "#/entities/DriveConfig" },
+      "description": "Non-secret Google Drive root and system folder configuration (never stores OAuth tokens)."
+    },
+    "/migrationJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/DriveMigrationJob" },
+      "description": "Resumable Base64-to-Google-Drive migration job records managed by Super Admin."
+    },
+    "/aiUsageLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AIUsageLog" },
+      "description": "Append-only agency-wide AI generation usage and estimated API cost records."
+    },
+    "/systemAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SystemAuditLog" },
+      "description": "Append-only agency-wide governance and system activity logs."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated user profile and preferences."
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Isolated client project workspaces with business & brand identity."
+    },
+    "/businesses/{businessId}/driveFolders/{mapId}": {
+      "schema": { "$ref": "#/entities/ClientDriveFolderMap" },
+      "description": "Isolated Google Drive subfolder IDs for a specific client project."
+    },
+    "/businesses/{businessId}/brandProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/ClientBrandProfile" },
+      "description": "Persistent AI Brand Knowledge Profile per client project."
+    },
+    "/businesses/{businessId}/clientAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/ClientAsset" },
+      "description": "Uploaded brand assets (logos, product/service photos, guidelines, reference visuals) per client."
+    },
+    "/businesses/{businessId}/generatedPosts/{postId}": {
+      "schema": { "$ref": "#/entities/GeneratedPost" },
+      "description": "AI Content Factory posts, designs, multi-variant captions, approvals, and calendar entries."
+    },
+    "/businesses/{businessId}/generatedVideos/{videoId}": {
+      "schema": { "$ref": "#/entities/GeneratedVideo" },
+      "description": "AI Video Studio scripts, scene storyboards, subtitles, and rendering job states."
+    },
+    "/businesses/{businessId}/publishingJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/PublishingJob" },
+      "description": "Idempotent publishing execution logs and platform confirmation tracking."
+    },
+    "/businesses/{businessId}/automationSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AutomationSettings" },
+      "description": "Per-client automation, approval, and optional auto-publishing controls."
+    },
+    "/businesses/{businessId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/BusinessMember" },
+      "description": "RBAC membership records per client project."
+    },
+    "/businesses/{businessId}/socialAccounts/{accountId}": {
+      "schema": { "$ref": "#/entities/SocialAccount" },
+      "description": "Connected or imported social accounts per client project."
+    },
+    "/businesses/{businessId}/analyticsSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSnapshot" },
+      "description": "Historical time-series analytics snapshots per client project."
+    },
+    "/businesses/{businessId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/SocialPost" },
+      "description": "Individual published post metrics and AI analysis per client project."
+    },
+    "/businesses/{businessId}/competitors/{competitorId}": {
+      "schema": { "$ref": "#/entities/Competitor" },
+      "description": "Tracked competitor profiles and benchmarks per client project."
+    },
+    "/businesses/{businessId}/audienceProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/AudienceProfile" },
+      "description": "ICP definitions and available audience snapshots per client project."
+    },
+    "/businesses/{businessId}/contentIdeas/{ideaId}": {
+      "schema": { "$ref": "#/entities/ContentIdea" },
+      "description": "AI content strategy ideas and legacy calendar entries."
+    },
+    "/businesses/{businessId}/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Marketing campaigns and tracked KPIs per client project."
+    },
+    "/businesses/{businessId}/aiRecommendations/{recId}": {
+      "schema": { "$ref": "#/entities/AIRecommendation" },
+      "description": "AI Growth Advisor & Marketing Manager audits per client project."
+    },
+    "/businesses/{businessId}/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/AIConversation" },
+      "description": "AI Chat Assistant conversation threads per client project."
+    },
+    "/businesses/{businessId}/conversations/{convId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/AIConversationMessage" },
+      "description": "Messages inside an AI Chat Assistant thread."
+    },
+    "/businesses/{businessId}/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Saved client/executive reports per client project."
+    },
+    "/businesses/{businessId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Account sync, approval, and publishing notifications."
+    },
+    "/businesses/{businessId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only security audit trail per client project."
+    }
+  }
+}

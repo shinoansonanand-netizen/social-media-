@@ -1,0 +1,1527 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net — default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives & The Orbit Haus RBAC Engine
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasOrgMemberDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/orgMembers/$(request.auth.uid));
+    }
+
+    function orgMemberData() {
+      return get(/databases/$(database)/documents/orgMembers/$(request.auth.uid)).data;
+    }
+
+    function isActiveOrgMember() {
+      return isVerifiedUser() && hasOrgMemberDoc() && orgMemberData().status == 'active';
+    }
+
+    function orgRole() {
+      return orgMemberData().role;
+    }
+
+    // Permanent Parent Organization Owner — The Orbit Haus Super Admin
+    // Ordinary users or client accounts can NEVER self-promote to super_admin.
+    function isSuperAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'shinoansonanand@gmail.com' ||
+        (isActiveOrgMember() && orgRole() == 'super_admin')
+      );
+    }
+
+    function isAgencyAdmin() {
+      return isSuperAdmin() || (isActiveOrgMember() && orgRole() == 'agency_admin');
+    }
+
+    function isInternalAgencyStaff() {
+      return isAgencyAdmin() || (
+        isActiveOrgMember() &&
+        orgRole() in ['account_manager', 'content_creator', 'designer', 'analyst']
+      );
+    }
+
+    function isStringBounded(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalStringBounded(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalStringList(data, key, maxItems) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxItems &&
+        (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    function isPlatform(val) {
+      return val in ['instagram', 'facebook', 'youtube', 'linkedin', 'tiktok', 'x'];
+    }
+
+    function isDataSource(val) {
+      return val in ['oauth_api', 'csv_import', 'manual_entry', 'demo_sample'];
+    }
+
+    function isOrgRole(val) {
+      return val in [
+        'super_admin',
+        'agency_admin',
+        'account_manager',
+        'content_creator',
+        'designer',
+        'analyst',
+        'client_viewer'
+      ];
+    }
+
+    // Master Gate — Client Project Membership & 7-Tier RBAC Enforcement
+    function businessExists(businessId) {
+      return exists(/databases/$(database)/documents/businesses/$(businessId));
+    }
+
+    function businessData(businessId) {
+      return get(/databases/$(database)/documents/businesses/$(businessId)).data;
+    }
+
+    function isProjectActive(businessId) {
+      return !('projectStatus' in businessData(businessId)) || businessData(businessId).projectStatus != 'suspended';
+    }
+
+    function isBusinessOwner(businessId) {
+      return businessExists(businessId) && businessData(businessId).ownerId == request.auth.uid;
+    }
+
+    function hasMemberDoc(businessId) {
+      return exists(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid));
+    }
+
+    function memberRole(businessId) {
+      return get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role;
+    }
+
+    function isAssignedToProject(businessId) {
+      return isAgencyAdmin() ||
+        isBusinessOwner(businessId) ||
+        hasMemberDoc(businessId) ||
+        (
+          isActiveOrgMember() &&
+          'assignedBusinessIds' in orgMemberData() &&
+          businessId in orgMemberData().assignedBusinessIds
+        );
+    }
+
+    function canReadBusiness(businessId) {
+      return isSignedIn() && (
+        isAgencyAdmin() ||
+        isBusinessOwner(businessId) ||
+        (hasMemberDoc(businessId) && memberRole(businessId) in ['owner', 'admin', 'manager', 'analyst', 'viewer']) ||
+        (isActiveOrgMember() && isAssignedToProject(businessId) && isProjectActive(businessId))
+      );
+    }
+
+    function canCreateOrEditContent(businessId) {
+      return isVerifiedUser() && (
+        isAgencyAdmin() ||
+        (
+          isProjectActive(businessId) && (
+            isBusinessOwner(businessId) ||
+            (isActiveOrgMember() && isAssignedToProject(businessId) && orgRole() in ['account_manager', 'content_creator', 'designer']) ||
+            (hasMemberDoc(businessId) && memberRole(businessId) in ['owner', 'admin', 'manager'])
+          )
+        )
+      );
+    }
+
+    function canCreateReportOrAnalysis(businessId) {
+      return isVerifiedUser() && (
+        isAgencyAdmin() ||
+        (
+          isProjectActive(businessId) && (
+            isBusinessOwner(businessId) ||
+            (isActiveOrgMember() && isAssignedToProject(businessId) && orgRole() in ['account_manager', 'analyst']) ||
+            (hasMemberDoc(businessId) && memberRole(businessId) in ['owner', 'admin', 'manager', 'analyst'])
+          )
+        )
+      );
+    }
+
+    function canApproveOrPublish(businessId) {
+      return isVerifiedUser() && (
+        isAgencyAdmin() ||
+        (
+          isProjectActive(businessId) && (
+            isBusinessOwner(businessId) ||
+            (isActiveOrgMember() && isAssignedToProject(businessId) && orgRole() == 'account_manager') ||
+            (hasMemberDoc(businessId) && memberRole(businessId) in ['owner', 'admin', 'manager'])
+          )
+        )
+      );
+    }
+
+    function canManageBusiness(businessId) {
+      return isVerifiedUser() && (
+        isAgencyAdmin() ||
+        (
+          isProjectActive(businessId) && (
+            isBusinessOwner(businessId) ||
+            (isActiveOrgMember() && isAssignedToProject(businessId) && orgRole() == 'account_manager') ||
+            (hasMemberDoc(businessId) && memberRole(businessId) in ['owner', 'admin'])
+          )
+        )
+      );
+    }
+
+    // 3. Entity Validation Blueprints (Strict Schema + Size Guards)
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['name', 'platformName', 'superAdminEmail', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'platformName', 'superAdminUid', 'superAdminEmail', 'createdAt', 'updatedAt']) &&
+        isStringBounded(data.name, 1, 120) &&
+        isStringBounded(data.platformName, 1, 120) &&
+        isOptionalStringBounded(data, 'superAdminUid', 128) &&
+        isStringBounded(data.superAdminEmail, 3, 254) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrgMember(data) {
+      return data.keys().hasAll(['email', 'displayName', 'role', 'status', 'organizationId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'title', 'role', 'status', 'assignedBusinessIds', 'organizationId', 'invitedFromId', 'createdAt', 'updatedAt']) &&
+        isOptionalStringBounded(data, 'uid', 128) &&
+        isStringBounded(data.email, 3, 254) &&
+        isStringBounded(data.displayName, 1, 120) &&
+        isOptionalStringBounded(data, 'title', 120) &&
+        isOrgRole(data.role) &&
+        data.status in ['active', 'suspended'] &&
+        isOptionalStringList(data, 'assignedBusinessIds', 100) &&
+        data.organizationId == 'the-orbit-haus' &&
+        isOptionalStringBounded(data, 'invitedFromId', 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.keys().hasAll(['organizationId', 'organizationName', 'platformName', 'defaultRequireHumanApproval', 'allowAutoPublishGlobally', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'organizationId', 'organizationName', 'platformName',
+          'geminiTextModel', 'geminiTtsModel', 'imageEngineMode', 'videoEngineMode',
+          'defaultRequireHumanApproval', 'allowAutoPublishGlobally', 'monthlyAiBudgetUsd',
+          'updatedByEmail', 'updatedAt'
+        ]) &&
+        data.organizationId == 'the-orbit-haus' &&
+        isStringBounded(data.organizationName, 1, 120) &&
+        isStringBounded(data.platformName, 1, 120) &&
+        isOptionalStringBounded(data, 'geminiTextModel', 80) &&
+        isOptionalStringBounded(data, 'geminiTtsModel', 80) &&
+        isOptionalStringBounded(data, 'imageEngineMode', 80) &&
+        isOptionalStringBounded(data, 'videoEngineMode', 80) &&
+        data.defaultRequireHumanApproval is bool &&
+        data.allowAutoPublishGlobally is bool &&
+        isOptionalStringBounded(data, 'updatedByEmail', 254) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAIUsageLog(data) {
+      return data.keys().hasAll(['organizationId', 'operation', 'model', 'estimatedCostUsd', 'actorUid', 'actorEmail', 'createdAt']) &&
+        data.keys().hasOnly([
+          'organizationId', 'businessId', 'businessName', 'operation', 'model',
+          'estimatedInputTokens', 'estimatedOutputTokens', 'estimatedCostUsd',
+          'actorUid', 'actorEmail', 'createdAt'
+        ]) &&
+        data.organizationId == 'the-orbit-haus' &&
+        isOptionalStringBounded(data, 'businessId', 128) &&
+        isOptionalStringBounded(data, 'businessName', 120) &&
+        isStringBounded(data.operation, 1, 80) &&
+        isStringBounded(data.model, 1, 80) &&
+        data.estimatedCostUsd is number && data.estimatedCostUsd >= 0 &&
+        isValidId(data.actorUid) &&
+        data.actorUid == request.auth.uid &&
+        isStringBounded(data.actorEmail, 3, 254) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSystemAuditLog(data) {
+      return data.keys().hasAll(['organizationId', 'actorUid', 'actorEmail', 'action', 'resourceType', 'createdAt']) &&
+        data.keys().hasOnly([
+          'organizationId', 'businessId', 'businessName', 'actorUid', 'actorEmail',
+          'actorRole', 'action', 'resourceType', 'resourceId', 'details', 'createdAt'
+        ]) &&
+        data.organizationId == 'the-orbit-haus' &&
+        isOptionalStringBounded(data, 'businessId', 128) &&
+        isOptionalStringBounded(data, 'businessName', 120) &&
+        isValidId(data.actorUid) &&
+        data.actorUid == request.auth.uid &&
+        isStringBounded(data.actorEmail, 3, 254) &&
+        isOptionalStringBounded(data, 'actorRole', 40) &&
+        isStringBounded(data.action, 1, 120) &&
+        isStringBounded(data.resourceType, 1, 80) &&
+        isOptionalStringBounded(data, 'resourceId', 128) &&
+        isOptionalStringBounded(data, 'details', 500) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'theme', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'activeBusinessId', 'theme', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        isStringBounded(data.email, 3, 254) &&
+        isStringBounded(data.displayName, 1, 120) &&
+        isOptionalStringBounded(data, 'photoURL', 500) &&
+        isOptionalStringBounded(data, 'activeBusinessId', 128) &&
+        data.theme in ['light', 'dark'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBusiness(data) {
+      return data.keys().hasAll(['name', 'category', 'demoMode', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'organizationId', 'organizationName', 'assignedMemberUids',
+          'name', 'category', 'description', 'location', 'contactInfo',
+          'productsAndServices', 'uniqueSellingPoints', 'targetAudience',
+          'mainCompetitors', 'marketingObjectives', 'brandTone',
+          'primaryColor', 'secondaryColor', 'typographyPreference', 'visualStyle',
+          'logoDataUrl', 'logoDriveFileId', 'logoDriveFileName', 'logoDriveMimeType', 'logoMigrationStatus',
+          'brandGuidelinesNotes', 'website', 'projectStatus',
+          'demoMode', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        (!('organizationId' in data) || data.organizationId == 'the-orbit-haus') &&
+        isOptionalStringBounded(data, 'organizationName', 120) &&
+        isOptionalStringList(data, 'assignedMemberUids', 100) &&
+        isStringBounded(data.name, 1, 120) &&
+        isStringBounded(data.category, 1, 80) &&
+        isOptionalStringBounded(data, 'description', 1500) &&
+        isOptionalStringBounded(data, 'location', 120) &&
+        isOptionalStringBounded(data, 'contactInfo', 300) &&
+        isOptionalStringBounded(data, 'productsAndServices', 1500) &&
+        isOptionalStringBounded(data, 'uniqueSellingPoints', 1000) &&
+        isOptionalStringBounded(data, 'targetAudience', 600) &&
+        isOptionalStringBounded(data, 'mainCompetitors', 600) &&
+        isOptionalStringList(data, 'marketingObjectives', 15) &&
+        isOptionalStringBounded(data, 'brandTone', 200) &&
+        isOptionalStringBounded(data, 'primaryColor', 24) &&
+        isOptionalStringBounded(data, 'secondaryColor', 24) &&
+        isOptionalStringBounded(data, 'typographyPreference', 120) &&
+        isOptionalStringBounded(data, 'visualStyle', 120) &&
+        isOptionalStringBounded(data, 'logoDataUrl', 200000) &&
+        isOptionalStringBounded(data, 'logoDriveFileId', 128) &&
+        isOptionalStringBounded(data, 'logoDriveFileName', 200) &&
+        isOptionalStringBounded(data, 'logoDriveMimeType', 100) &&
+        (!('logoMigrationStatus' in data) || data.logoMigrationStatus in ['legacy', 'migrated', 'verified', 'cleaned', 'failed']) &&
+        isOptionalStringBounded(data, 'brandGuidelinesNotes', 2000) &&
+        isOptionalStringBounded(data, 'website', 300) &&
+        (!('projectStatus' in data) || data.projectStatus in ['active', 'archived', 'suspended']) &&
+        data.demoMode is bool &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClientBrandProfile(data) {
+      return data.keys().hasAll(['brandSummary', 'positioningStatement', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'brandSummary', 'brandPersonality', 'positioningStatement', 'audiencePersona',
+          'coreOfferings', 'messagingPillars', 'visualDirectionRules', 'contentThemes',
+          'competitiveDifferentiators', 'dosAndDonts', 'analyzedAssetCount', 'analyzedAt',
+          'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isStringBounded(data.brandSummary, 1, 2500) &&
+        isOptionalStringList(data, 'brandPersonality', 15) &&
+        isStringBounded(data.positioningStatement, 1, 1000) &&
+        isOptionalStringBounded(data, 'audiencePersona', 1500) &&
+        isOptionalStringList(data, 'coreOfferings', 20) &&
+        isOptionalStringList(data, 'messagingPillars', 15) &&
+        isOptionalStringBounded(data, 'visualDirectionRules', 1500) &&
+        isOptionalStringList(data, 'contentThemes', 20) &&
+        isOptionalStringList(data, 'competitiveDifferentiators', 15) &&
+        isOptionalStringBounded(data, 'analyzedAt', 64) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClientAsset(data) {
+      return data.keys().hasAll(['name', 'assetType', 'mimeType', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly([
+          'name', 'assetType', 'mimeType', 'dataUrl', 'notes',
+          'driveFileId', 'driveFolderId', 'driveFileName', 'fileSize',
+          'checksumSha256', 'storageProvider', 'migrationStatus', 'extractedText',
+          'ownerId', 'createdAt'
+        ]) &&
+        isStringBounded(data.name, 1, 160) &&
+        data.assetType in ['logo', 'brand_guideline', 'product_photo', 'service_photo', 'reference_image', 'business_video', 'marketing_material'] &&
+        isStringBounded(data.mimeType, 3, 120) &&
+        isOptionalStringBounded(data, 'dataUrl', 350000) &&
+        isOptionalStringBounded(data, 'notes', 600) &&
+        isOptionalStringBounded(data, 'driveFileId', 128) &&
+        isOptionalStringBounded(data, 'driveFolderId', 128) &&
+        isOptionalStringBounded(data, 'driveFileName', 200) &&
+        (!('fileSize' in data) || (data.fileSize is number && data.fileSize >= 0)) &&
+        isOptionalStringBounded(data, 'checksumSha256', 128) &&
+        (!('storageProvider' in data) || data.storageProvider in ['google_drive', 'legacy_base64']) &&
+        (!('migrationStatus' in data) || data.migrationStatus in ['legacy', 'migrated', 'verified', 'cleaned', 'failed']) &&
+        isOptionalStringBounded(data, 'extractedText', 15000) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidGeneratedPost(data) {
+      return data.keys().hasAll(['title', 'contentType', 'platform', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'title', 'contentType', 'subType', 'platform', 'dimensionPreset', 'objective',
+          'topic', 'language', 'hook', 'cta', 'hashtags', 'captions', 'activeCaptionVariant',
+          'designSpec', 'designVariations', 'selectedVariationIndex', 'carouselSlides',
+          'storyInteractive', 'customImageDataUrl',
+          'renderedImageDriveFileId', 'renderedImageFileName', 'renderedImageSize',
+          'carouselSlideDriveFileIds', 'carouselZipDriveFileId', 'carouselZipFileName',
+          'storageProvider', 'migrationStatus',
+          'status', 'revisionNotes',
+          'scheduledDate', 'scheduledTime', 'publishedAt', 'externalPostId', 'publishError',
+          'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isStringBounded(data.title, 1, 200) &&
+        data.contentType in ['static_post', 'carousel', 'short_video', 'story'] &&
+        isOptionalStringBounded(data, 'subType', 80) &&
+        isPlatform(data.platform) &&
+        isOptionalStringBounded(data, 'dimensionPreset', 40) &&
+        isOptionalStringBounded(data, 'objective', 200) &&
+        isOptionalStringBounded(data, 'topic', 300) &&
+        isOptionalStringBounded(data, 'language', 40) &&
+        isOptionalStringBounded(data, 'hook', 400) &&
+        isOptionalStringBounded(data, 'cta', 300) &&
+        isOptionalStringList(data, 'hashtags', 35) &&
+        isOptionalStringBounded(data, 'activeCaptionVariant', 40) &&
+        isOptionalStringBounded(data, 'customImageDataUrl', 300000) &&
+        isOptionalStringBounded(data, 'renderedImageDriveFileId', 128) &&
+        isOptionalStringBounded(data, 'renderedImageFileName', 200) &&
+        (!('renderedImageSize' in data) || (data.renderedImageSize is number && data.renderedImageSize >= 0)) &&
+        isOptionalStringList(data, 'carouselSlideDriveFileIds', 20) &&
+        isOptionalStringBounded(data, 'carouselZipDriveFileId', 128) &&
+        isOptionalStringBounded(data, 'carouselZipFileName', 200) &&
+        (!('storageProvider' in data) || data.storageProvider in ['google_drive', 'legacy_base64']) &&
+        (!('migrationStatus' in data) || data.migrationStatus in ['legacy', 'migrated', 'verified', 'cleaned', 'failed']) &&
+        data.status in ['ai_generating', 'draft', 'ready_for_review', 'approved', 'scheduled', 'published', 'failed'] &&
+        isOptionalStringBounded(data, 'revisionNotes', 1000) &&
+        isOptionalStringBounded(data, 'scheduledDate', 32) &&
+        isOptionalStringBounded(data, 'scheduledTime', 16) &&
+        isOptionalStringBounded(data, 'publishedAt', 64) &&
+        isOptionalStringBounded(data, 'externalPostId', 200) &&
+        isOptionalStringBounded(data, 'publishError', 600) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGeneratedVideo(data) {
+      return data.keys().hasAll(['title', 'platform', 'videoType', 'topic', 'durationSeconds', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'title', 'platform', 'videoType', 'topic', 'objective', 'durationSeconds',
+          'aspectRatio', 'language', 'style', 'concept', 'openingHook', 'fullScript',
+          'endingCta', 'scenes', 'subtitlesSrt', 'captions', 'hashtags', 'renderEngine',
+          'voiceOverIncluded',
+          'videoDriveFileId', 'videoFileName', 'videoMimeType', 'videoFileSize',
+          'audioDriveFileId', 'audioFileName', 'subtitleDriveFileId', 'subtitleFileName',
+          'storageProvider',
+          'status', 'revisionNotes', 'scheduledDate', 'scheduledTime',
+          'publishedAt', 'externalPostId', 'publishError', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isStringBounded(data.title, 1, 200) &&
+        isPlatform(data.platform) &&
+        isStringBounded(data.videoType, 1, 80) &&
+        isStringBounded(data.topic, 1, 300) &&
+        isOptionalStringBounded(data, 'objective', 200) &&
+        data.durationSeconds is number && data.durationSeconds >= 3 && data.durationSeconds <= 180 &&
+        (!('aspectRatio' in data) || data.aspectRatio in ['9:16', '16:9', '1:1']) &&
+        isOptionalStringBounded(data, 'language', 40) &&
+        isOptionalStringBounded(data, 'style', 80) &&
+        isOptionalStringBounded(data, 'concept', 1000) &&
+        isOptionalStringBounded(data, 'openingHook', 400) &&
+        isOptionalStringBounded(data, 'fullScript', 5000) &&
+        isOptionalStringBounded(data, 'endingCta', 300) &&
+        isOptionalStringBounded(data, 'subtitlesSrt', 8000) &&
+        isOptionalStringList(data, 'hashtags', 35) &&
+        isOptionalStringBounded(data, 'renderEngine', 80) &&
+        isOptionalStringBounded(data, 'videoDriveFileId', 128) &&
+        isOptionalStringBounded(data, 'videoFileName', 200) &&
+        isOptionalStringBounded(data, 'videoMimeType', 100) &&
+        (!('videoFileSize' in data) || (data.videoFileSize is number && data.videoFileSize >= 0)) &&
+        isOptionalStringBounded(data, 'audioDriveFileId', 128) &&
+        isOptionalStringBounded(data, 'audioFileName', 200) &&
+        isOptionalStringBounded(data, 'subtitleDriveFileId', 128) &&
+        isOptionalStringBounded(data, 'subtitleFileName', 200) &&
+        (!('storageProvider' in data) || data.storageProvider in ['google_drive', 'local_session']) &&
+        data.status in ['queued', 'generating_script', 'rendering', 'draft', 'ready_for_review', 'approved', 'scheduled', 'published', 'failed'] &&
+        isOptionalStringBounded(data, 'revisionNotes', 1000) &&
+        isOptionalStringBounded(data, 'scheduledDate', 32) &&
+        isOptionalStringBounded(data, 'scheduledTime', 16) &&
+        isOptionalStringBounded(data, 'publishedAt', 64) &&
+        isOptionalStringBounded(data, 'externalPostId', 200) &&
+        isOptionalStringBounded(data, 'publishError', 600) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDriveConfig(data) {
+      return data.keys().hasAll(['organizationId', 'expectedOwnerEmail', 'rootFolderId', 'rootFolderUrl', 'rootFolderVerified', 'status', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'organizationId', 'expectedOwnerEmail', 'connectedEmail',
+          'rootFolderId', 'rootFolderUrl', 'rootFolderName', 'rootFolderVerified',
+          'systemFolderId', 'migrationLogsFolderId', 'auditExportsFolderId',
+          'backupsFolderId', 'clientsFolderId', 'status', 'lastVerifiedAt',
+          'lastQuotaBytes', 'lastQuotaLimitBytes', 'updatedByEmail', 'updatedAt'
+        ]) &&
+        data.organizationId == 'the-orbit-haus' &&
+        isStringBounded(data.expectedOwnerEmail, 3, 254) &&
+        isOptionalStringBounded(data, 'connectedEmail', 254) &&
+        isStringBounded(data.rootFolderId, 6, 128) &&
+        isStringBounded(data.rootFolderUrl, 10, 300) &&
+        isOptionalStringBounded(data, 'rootFolderName', 160) &&
+        data.rootFolderVerified is bool &&
+        isOptionalStringBounded(data, 'systemFolderId', 128) &&
+        isOptionalStringBounded(data, 'migrationLogsFolderId', 128) &&
+        isOptionalStringBounded(data, 'auditExportsFolderId', 128) &&
+        isOptionalStringBounded(data, 'backupsFolderId', 128) &&
+        isOptionalStringBounded(data, 'clientsFolderId', 128) &&
+        data.status in ['disconnected', 'connected', 'reauth_required'] &&
+        isOptionalStringBounded(data, 'lastVerifiedAt', 64) &&
+        (!('lastQuotaBytes' in data) || (data.lastQuotaBytes is number && data.lastQuotaBytes >= 0)) &&
+        (!('lastQuotaLimitBytes' in data) || (data.lastQuotaLimitBytes is number && data.lastQuotaLimitBytes >= 0)) &&
+        isOptionalStringBounded(data, 'updatedByEmail', 254) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClientDriveFolderMap(data) {
+      return data.keys().hasAll([
+          'businessId', 'clientRootFolderId', 'brandAssets', 'brandGuidelines',
+          'products', 'services', 'generatedImages', 'carousels', 'stories',
+          'videos', 'audio', 'subtitles', 'campaigns', 'reports', 'exports',
+          'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'businessId', 'clientRootFolderId', 'brandAssets', 'brandGuidelines',
+          'products', 'services', 'generatedImages', 'carousels', 'stories',
+          'videos', 'audio', 'subtitles', 'campaigns', 'reports', 'exports',
+          'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.businessId) &&
+        isStringBounded(data.clientRootFolderId, 6, 128) &&
+        isStringBounded(data.brandAssets, 6, 128) &&
+        isStringBounded(data.brandGuidelines, 6, 128) &&
+        isStringBounded(data.products, 6, 128) &&
+        isStringBounded(data.services, 6, 128) &&
+        isStringBounded(data.generatedImages, 6, 128) &&
+        isStringBounded(data.carousels, 6, 128) &&
+        isStringBounded(data.stories, 6, 128) &&
+        isStringBounded(data.videos, 6, 128) &&
+        isStringBounded(data.audio, 6, 128) &&
+        isStringBounded(data.subtitles, 6, 128) &&
+        isStringBounded(data.campaigns, 6, 128) &&
+        isStringBounded(data.reports, 6, 128) &&
+        isStringBounded(data.exports, 6, 128) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMigrationJob(data) {
+      return data.keys().hasAll([
+          'organizationId', 'status', 'totalCandidates', 'processedCount',
+          'migratedCount', 'verifiedCount', 'skippedCount', 'failedCount',
+          'cleanedCount', 'startedByEmail', 'startedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'organizationId', 'status', 'totalCandidates', 'processedCount',
+          'migratedCount', 'verifiedCount', 'skippedCount', 'failedCount',
+          'cleanedCount', 'lastProcessedKey', 'startedByEmail', 'notes',
+          'errors', 'startedAt', 'completedAt', 'updatedAt'
+        ]) &&
+        data.organizationId == 'the-orbit-haus' &&
+        data.status in ['idle', 'scanning', 'running', 'paused', 'completed', 'failed'] &&
+        data.totalCandidates is number && data.totalCandidates >= 0 &&
+        data.processedCount is number && data.processedCount >= 0 &&
+        data.migratedCount is number && data.migratedCount >= 0 &&
+        data.verifiedCount is number && data.verifiedCount >= 0 &&
+        data.skippedCount is number && data.skippedCount >= 0 &&
+        data.failedCount is number && data.failedCount >= 0 &&
+        data.cleanedCount is number && data.cleanedCount >= 0 &&
+        isOptionalStringBounded(data, 'lastProcessedKey', 200) &&
+        isStringBounded(data.startedByEmail, 3, 254) &&
+        isOptionalStringBounded(data, 'notes', 600) &&
+        isOptionalStringList(data, 'errors', 30) &&
+        isStringBounded(data.startedAt, 8, 64) &&
+        isOptionalStringBounded(data, 'completedAt', 64) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublishingJob(data) {
+      return data.keys().hasAll(['contentId', 'contentKind', 'platform', 'idempotencyKey', 'status', 'attempts', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'contentId', 'contentKind', 'platform', 'idempotencyKey', 'status',
+          'attempts', 'externalPostId', 'message', 'scheduledFor', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.contentId) &&
+        data.contentKind in ['post', 'video'] &&
+        isPlatform(data.platform) &&
+        isStringBounded(data.idempotencyKey, 4, 128) &&
+        data.status in ['queued', 'publishing', 'published', 'manual_export_required', 'failed'] &&
+        data.attempts is number && data.attempts >= 0 && data.attempts <= 10 &&
+        isOptionalStringBounded(data, 'externalPostId', 200) &&
+        isOptionalStringBounded(data, 'message', 800) &&
+        isOptionalStringBounded(data, 'scheduledFor', 64) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAutomationSettings(data) {
+      return data.keys().hasAll(['requireHumanApproval', 'autoPublishEnabled', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'autoContentGeneration', 'autoCaptionGeneration', 'autoHashtagGeneration',
+          'autoCalendarGeneration', 'scheduledAnalyticsSync', 'aiPerformanceAnalysis',
+          'autoContentSuggestions', 'requireHumanApproval', 'autoPublishEnabled',
+          'defaultLanguage', 'postingCadencePerWeek', 'ownerId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.requireHumanApproval is bool &&
+        data.autoPublishEnabled is bool &&
+        isOptionalStringBounded(data, 'defaultLanguage', 40) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isStringBounded(data.email, 3, 254) &&
+        isStringBounded(data.displayName, 1, 120) &&
+        data.role in ['owner', 'admin', 'manager', 'analyst', 'viewer'] &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSocialAccount(data) {
+      return data.keys().hasAll(['platform', 'accountName', 'username', 'status', 'dataSource', 'followers', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['platform', 'accountName', 'username', 'profileImage', 'status', 'dataSource', 'lastSyncedAt', 'followers', 'grantedPermissions', 'availableMetrics', 'unavailableMetrics', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isPlatform(data.platform) &&
+        isStringBounded(data.accountName, 1, 120) &&
+        isStringBounded(data.username, 1, 120) &&
+        isOptionalStringBounded(data, 'profileImage', 500) &&
+        data.status in ['connected', 'reauth_required', 'disconnected', 'demo'] &&
+        isDataSource(data.dataSource) &&
+        isOptionalStringBounded(data, 'lastSyncedAt', 64) &&
+        data.followers is number && data.followers >= 0 &&
+        isOptionalStringList(data, 'grantedPermissions', 30) &&
+        isOptionalStringList(data, 'availableMetrics', 30) &&
+        isOptionalStringList(data, 'unavailableMetrics', 30) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAnalyticsSnapshot(data) {
+      return data.keys().hasAll(['accountId', 'platform', 'date', 'dataSource', 'followers', 'reach', 'impressions', 'engagement', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['accountId', 'platform', 'date', 'dataSource', 'followers', 'followerChange', 'reach', 'impressions', 'engagement', 'likes', 'comments', 'shares', 'saves', 'videoViews', 'watchTimeMinutes', 'profileVisits', 'websiteClicks', 'engagementRate', 'ownerId', 'createdAt']) &&
+        isValidId(data.accountId) &&
+        isPlatform(data.platform) &&
+        isStringBounded(data.date, 8, 20) &&
+        isDataSource(data.dataSource) &&
+        data.followers is number && data.followers >= 0 &&
+        data.reach is number && data.reach >= 0 &&
+        data.impressions is number && data.impressions >= 0 &&
+        data.engagement is number && data.engagement >= 0 &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSocialPost(data) {
+      return data.keys().hasAll(['accountId', 'platform', 'title', 'caption', 'format', 'publishedAt', 'dataSource', 'likes', 'comments', 'engagementRate', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['accountId', 'platform', 'title', 'caption', 'format', 'publishedAt', 'mediaUrl', 'dataSource', 'views', 'reach', 'impressions', 'likes', 'comments', 'shares', 'saves', 'engagementRate', 'aiAnalysis', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.accountId) &&
+        isPlatform(data.platform) &&
+        isStringBounded(data.title, 1, 240) &&
+        isStringBounded(data.caption, 0, 2500) &&
+        isStringBounded(data.format, 1, 60) &&
+        isStringBounded(data.publishedAt, 4, 64) &&
+        isOptionalStringBounded(data, 'mediaUrl', 500) &&
+        isDataSource(data.dataSource) &&
+        data.likes is number && data.likes >= 0 &&
+        data.comments is number && data.comments >= 0 &&
+        data.engagementRate is number && data.engagementRate >= 0 &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompetitor(data) {
+      return data.keys().hasAll(['businessName', 'platform', 'username', 'dataSource', 'followers', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['businessName', 'platform', 'profileUrl', 'username', 'dataSource', 'followers', 'postingFrequencyPerWeek', 'publicEngagementRate', 'contentThemes', 'hashtagPatterns', 'positioning', 'brandMessaging', 'unavailableMetrics', 'aiComparison', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isStringBounded(data.businessName, 1, 120) &&
+        isPlatform(data.platform) &&
+        isOptionalStringBounded(data, 'profileUrl', 500) &&
+        isStringBounded(data.username, 1, 120) &&
+        data.dataSource in ['oauth_api', 'manual_entry', 'demo_sample'] &&
+        data.followers is number && data.followers >= 0 &&
+        isOptionalStringList(data, 'contentThemes', 20) &&
+        isOptionalStringList(data, 'hashtagPatterns', 30) &&
+        isOptionalStringBounded(data, 'positioning', 600) &&
+        isOptionalStringBounded(data, 'brandMessaging', 600) &&
+        isOptionalStringList(data, 'unavailableMetrics', 20) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAudienceProfile(data) {
+      return data.keys().hasAll(['profileType', 'platform', 'dataSource', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['profileType', 'platform', 'dataSource', 'ageRange', 'genderFocus', 'locations', 'interests', 'painPoints', 'demographicsData', 'aiGapAnalysis', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.profileType in ['icp', 'platform_snapshot'] &&
+        isStringBounded(data.platform, 1, 40) &&
+        isDataSource(data.dataSource) &&
+        isOptionalStringBounded(data, 'ageRange', 120) &&
+        isOptionalStringBounded(data, 'genderFocus', 120) &&
+        isOptionalStringList(data, 'locations', 20) &&
+        isOptionalStringList(data, 'interests', 30) &&
+        isOptionalStringBounded(data, 'painPoints', 1000) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidContentIdea(data) {
+      return data.keys().hasAll(['title', 'objective', 'hook', 'caption', 'platform', 'format', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'objective', 'targetAudience', 'hook', 'caption', 'cta', 'hashtags', 'platform', 'format', 'contentPillar', 'creativeDirection', 'bestTimeToTest', 'scheduledDate', 'status', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isStringBounded(data.title, 1, 200) &&
+        isStringBounded(data.objective, 1, 200) &&
+        isOptionalStringBounded(data, 'targetAudience', 240) &&
+        isStringBounded(data.hook, 1, 400) &&
+        isStringBounded(data.caption, 1, 2500) &&
+        isOptionalStringBounded(data, 'cta', 300) &&
+        isOptionalStringList(data, 'hashtags', 30) &&
+        isPlatform(data.platform) &&
+        isStringBounded(data.format, 1, 60) &&
+        isOptionalStringBounded(data, 'contentPillar', 80) &&
+        isOptionalStringBounded(data, 'creativeDirection', 800) &&
+        isOptionalStringBounded(data, 'bestTimeToTest', 120) &&
+        isOptionalStringBounded(data, 'scheduledDate', 32) &&
+        data.status in ['draft', 'scheduled', 'published'] &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll(['name', 'objective', 'startDate', 'endDate', 'budget', 'status', 'dataSource', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'objective', 'startDate', 'endDate', 'targetAudience', 'platforms', 'budget', 'status', 'postsPublished', 'reach', 'engagement', 'clicks', 'leads', 'conversions', 'dataSource', 'aiOptimization', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isStringBounded(data.name, 1, 160) &&
+        isStringBounded(data.objective, 1, 200) &&
+        isStringBounded(data.startDate, 4, 32) &&
+        isStringBounded(data.endDate, 4, 32) &&
+        isOptionalStringBounded(data, 'targetAudience', 400) &&
+        isOptionalStringList(data, 'platforms', 10) &&
+        data.budget is number && data.budget >= 0 &&
+        data.status in ['planned', 'active', 'paused', 'completed'] &&
+        isDataSource(data.dataSource) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAIRecommendation(data) {
+      return data.keys().hasAll(['growthScore', 'summary', 'recommendations', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['growthScore', 'scoreFactors', 'summary', 'recommendations', 'dataSourceContext', 'ownerId', 'createdAt']) &&
+        data.growthScore is number && data.growthScore >= 0 && data.growthScore <= 100 &&
+        isStringBounded(data.summary, 1, 2000) &&
+        data.recommendations is list && data.recommendations.size() <= 20 &&
+        isOptionalStringBounded(data, 'dataSourceContext', 120) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAIConversation(data) {
+      return data.keys().hasAll(['title', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isStringBounded(data.title, 1, 160) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAIConversationMessage(data) {
+      return data.keys().hasAll(['role', 'content', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['role', 'content', 'dataContextSummary', 'ownerId', 'createdAt']) &&
+        data.role in ['user', 'assistant'] &&
+        isStringBounded(data.content, 1, 8000) &&
+        isOptionalStringBounded(data, 'dataContextSummary', 400) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll(['title', 'reportType', 'dateRangeStart', 'dateRangeEnd', 'executiveSummary', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['title', 'reportType', 'dateRangeStart', 'dateRangeEnd', 'executiveSummary', 'metricsSnapshot', 'aiInsights', 'nextSteps', 'ownerId', 'createdAt']) &&
+        isStringBounded(data.title, 1, 200) &&
+        data.reportType in ['weekly', 'monthly', 'quarterly', 'custom', 'competitor', 'campaign'] &&
+        isStringBounded(data.dateRangeStart, 4, 32) &&
+        isStringBounded(data.dateRangeEnd, 4, 32) &&
+        isStringBounded(data.executiveSummary, 1, 3000) &&
+        isOptionalStringList(data, 'aiInsights', 20) &&
+        isOptionalStringList(data, 'nextSteps', 20) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['title', 'message', 'severity', 'read', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'message', 'severity', 'read', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isStringBounded(data.title, 1, 160) &&
+        isStringBounded(data.message, 1, 600) &&
+        data.severity in ['info', 'warning', 'error', 'success'] &&
+        data.read is bool &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'action', 'resourceType', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorEmail', 'action', 'resourceType', 'resourceId', 'details', 'ownerId', 'createdAt']) &&
+        isValidId(data.actorUid) &&
+        data.actorUid == request.auth.uid &&
+        isStringBounded(data.actorEmail, 3, 254) &&
+        isStringBounded(data.action, 1, 120) &&
+        isStringBounded(data.resourceType, 1, 80) &&
+        isOptionalStringBounded(data, 'resourceId', 128) &&
+        isOptionalStringBounded(data, 'details', 500) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Parent Organization & Governance Collections (THE ORBIT HAUS)
+
+    // Permanent Parent Organization Document
+    match /organizations/{orgId} {
+      allow get: if isSignedIn() && orgId == 'the-orbit-haus';
+      allow list: if isAgencyAdmin();
+      allow create, update: if isSuperAdmin() &&
+        orgId == 'the-orbit-haus' &&
+        isValidOrganization(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Organization-Level 7-Tier RBAC Directory (Anti-Privilege-Escalation + Atomic Invite Claiming)
+    function canClaimOwnInvitation(memberId) {
+      return isVerifiedUser() &&
+        memberId == request.auth.uid &&
+        !exists(/databases/$(database)/documents/orgMembers/$(request.auth.uid)) &&
+        ('invitedFromId' in incoming()) &&
+        incoming().invitedFromId is string &&
+        incoming().invitedFromId != request.auth.uid &&
+        incoming().invitedFromId.matches('^member_[a-z0-9_]{1,64}$') &&
+        exists(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)) &&
+        !existsAfter(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)) &&
+        get(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)).data.email.lower() == request.auth.token.email.lower() &&
+        get(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)).data.status == 'active' &&
+        get(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)).data.role in ['agency_admin', 'account_manager', 'content_creator', 'designer', 'analyst', 'client_viewer'] &&
+        incoming().uid == request.auth.uid &&
+        incoming().email.lower() == get(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)).data.email.lower() &&
+        incoming().role == get(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)).data.role &&
+        incoming().status == get(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)).data.status &&
+        incoming().assignedBusinessIds == get(/databases/$(database)/documents/orgMembers/$(incoming().invitedFromId)).data.assignedBusinessIds &&
+        incoming().organizationId == 'the-orbit-haus';
+    }
+
+    function canConsumeOwnInvitation(memberId) {
+      return isVerifiedUser() &&
+        memberId != request.auth.uid &&
+        memberId.matches('^member_[a-z0-9_]{1,64}$') &&
+        existing().email.lower() == request.auth.token.email.lower() &&
+        existing().status == 'active' &&
+        existing().role in ['agency_admin', 'account_manager', 'content_creator', 'designer', 'analyst', 'client_viewer'] &&
+        existsAfter(/databases/$(database)/documents/orgMembers/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/orgMembers/$(request.auth.uid)).data.invitedFromId == memberId;
+    }
+
+    match /orgMembers/{memberId} {
+      allow get: if isSignedIn() && isValidId(memberId) && (
+        request.auth.uid == memberId ||
+        isAgencyAdmin() ||
+        (isVerifiedUser() && existing().email.lower() == request.auth.token.email.lower() && existing().role != 'super_admin')
+      );
+      allow list: if isAgencyAdmin() || (isVerifiedUser() && resource.data.email == request.auth.token.email);
+      allow create: if isVerifiedUser() &&
+        isValidId(memberId) &&
+        isValidOrgMember(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          // Only Super Admin can create Super Admin or Agency Admin records
+          isSuperAdmin() ||
+          // Agency Admin can create non-admin staff & client viewers only
+          (
+            isAgencyAdmin() &&
+            incoming().role in ['account_manager', 'content_creator', 'designer', 'analyst', 'client_viewer']
+          ) ||
+          // Invited verified user atomically claims their own pending invitation (no privilege escalation)
+          canClaimOwnInvitation(memberId)
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(memberId) &&
+        isValidOrgMember(incoming()) &&
+        incoming().organizationId == existing().organizationId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            isAgencyAdmin() &&
+            memberId != request.auth.uid &&
+            existing().role in ['account_manager', 'content_creator', 'designer', 'analyst', 'client_viewer'] &&
+            incoming().role in ['account_manager', 'content_creator', 'designer', 'analyst', 'client_viewer']
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(memberId) && (
+        (isSuperAdmin() && memberId != request.auth.uid) ||
+        (
+          isAgencyAdmin() &&
+          memberId != request.auth.uid &&
+          existing().role in ['account_manager', 'content_creator', 'designer', 'analyst', 'client_viewer']
+        ) ||
+        canConsumeOwnInvitation(memberId)
+      );
+    }
+
+    // Centralized Service Configuration (Super Admin Exclusive Write)
+    match /platformConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'central';
+      allow list: if isAgencyAdmin();
+      allow create, update: if isSuperAdmin() &&
+        configId == 'central' &&
+        isValidPlatformConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Google Drive Non-Secret Storage Configuration (Super Admin Exclusive Write — NEVER stores tokens)
+    match /driveConfig/{configId} {
+      allow get: if isSignedIn() && configId == 'central' && isActiveOrgMember();
+      allow list: if isAgencyAdmin();
+      allow create, update: if isSuperAdmin() &&
+        configId == 'central' &&
+        isValidDriveConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Base64-to-Google-Drive Migration Jobs (Super Admin Only)
+    match /migrationJobs/{jobId} {
+      allow get, list: if isSuperAdmin();
+      allow create, update: if isSuperAdmin() &&
+        isValidId(jobId) &&
+        isValidMigrationJob(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Agency-Wide AI Usage & Cost Telemetry (Append-Only)
+    match /aiUsageLogs/{logId} {
+      allow get: if isAgencyAdmin() || (isSignedIn() && existing().actorUid == request.auth.uid);
+      allow list: if isAgencyAdmin() || (isSignedIn() && resource.data.actorUid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isInternalAgencyStaff() &&
+        isValidAIUsageLog(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Agency-Wide System Activity & Governance Logs (Append-Only)
+    match /systemAuditLogs/{logId} {
+      allow get, list: if isAgencyAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isInternalAgencyStaff() &&
+        isValidSystemAuditLog(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Users — Strict PII Isolation
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAgencyAdmin());
+      allow list: if isAgencyAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isSuperAdmin() ||
+          (
+            request.auth.uid == userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'activeBusinessId', 'theme', 'updatedAt'])
+          )
+        );
+      allow delete: if isSuperAdmin();
+    }
+
+    // Client Projects (Owned by The Orbit Haus Organization)
+    match /businesses/{businessId} {
+      allow get: if isSignedIn() && isValidId(businessId) && canReadBusiness(businessId);
+      allow list: if isSignedIn() && (
+        isAgencyAdmin() ||
+        resource.data.ownerId == request.auth.uid ||
+        (
+          isActiveOrgMember() &&
+          'assignedBusinessIds' in orgMemberData() &&
+          resource.id in orgMemberData().assignedBusinessIds
+        )
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(businessId) &&
+        isAgencyAdmin() &&
+        isValidBusiness(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().organizationId == 'the-orbit-haus' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(businessId) &&
+        isValidBusiness(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (!('organizationId' in existing()) || incoming().organizationId == existing().organizationId) &&
+        (
+          isAgencyAdmin() ||
+          (
+            canManageBusiness(businessId) &&
+            incoming().projectStatus == existing().projectStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'category', 'description', 'location', 'contactInfo',
+              'productsAndServices', 'uniqueSellingPoints', 'targetAudience',
+              'mainCompetitors', 'marketingObjectives', 'brandTone',
+              'primaryColor', 'secondaryColor', 'typographyPreference', 'visualStyle',
+              'logoDataUrl', 'logoDriveFileId', 'logoDriveFileName', 'logoDriveMimeType', 'logoMigrationStatus',
+              'brandGuidelinesNotes', 'website', 'demoMode', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isVerifiedUser() && isValidId(businessId) && isAgencyAdmin();
+
+      // Client Isolated Google Drive Folder Map
+      match /driveFolders/{mapId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          mapId == 'default' &&
+          isValidClientDriveFolderMap(incoming()) &&
+          incoming().businessId == businessId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canCreateOrEditContent(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          mapId == 'default' &&
+          isValidClientDriveFolderMap(incoming()) &&
+          incoming().businessId == businessId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canCreateOrEditContent(businessId);
+        allow delete: if isSuperAdmin();
+      }
+
+      // Client Brand Knowledge Profiles
+      match /brandProfiles/{profileId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(profileId) &&
+          isValidClientBrandProfile(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canCreateOrEditContent(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(profileId) &&
+          isValidClientBrandProfile(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canCreateOrEditContent(businessId);
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(profileId) && canManageBusiness(businessId);
+      }
+
+      // Client Brand Assets (Designers, Creators, Account Managers, Admins)
+      match /clientAssets/{assetId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(assetId) &&
+          isValidClientAsset(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          canCreateOrEditContent(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(assetId) &&
+          isValidClientAsset(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            isSuperAdmin() ||
+            (
+              canCreateOrEditContent(businessId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'notes', 'driveFileId', 'driveFolderId', 'driveFileName',
+                'fileSize', 'checksumSha256', 'storageProvider', 'migrationStatus', 'extractedText'
+              ])
+            )
+          );
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(assetId) && canCreateOrEditContent(businessId);
+      }
+
+      // AI Content Factory Generated Posts (Approval/Publish Status Guarded!)
+      match /generatedPosts/{postId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(postId) &&
+          isValidGeneratedPost(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            canApproveOrPublish(businessId) ||
+            (
+              canCreateOrEditContent(businessId) &&
+              incoming().status in ['ai_generating', 'draft', 'ready_for_review']
+            )
+          );
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(postId) &&
+          isValidGeneratedPost(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            canApproveOrPublish(businessId) ||
+            (
+              canCreateOrEditContent(businessId) &&
+              existing().status in ['ai_generating', 'draft', 'ready_for_review'] &&
+              incoming().status in ['ai_generating', 'draft', 'ready_for_review']
+            )
+          );
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(postId) && (
+          canApproveOrPublish(businessId) ||
+          (canCreateOrEditContent(businessId) && existing().status == 'draft')
+        );
+      }
+
+      // AI Video Studio Jobs
+      match /generatedVideos/{videoId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(videoId) &&
+          isValidGeneratedVideo(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canCreateOrEditContent(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(videoId) &&
+          isValidGeneratedVideo(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            canApproveOrPublish(businessId) ||
+            (
+              canCreateOrEditContent(businessId) &&
+              incoming().status in ['queued', 'generating_script', 'rendering', 'ready_for_review']
+            )
+          );
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(videoId) && canApproveOrPublish(businessId);
+      }
+
+      // Publishing Jobs (Restricted to Super Admin, Agency Admin, Account Manager)
+      match /publishingJobs/{jobId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(jobId) &&
+          isValidPublishingJob(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canApproveOrPublish(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(jobId) &&
+          isValidPublishingJob(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().idempotencyKey == existing().idempotencyKey &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          existing().status != 'published' &&
+          canApproveOrPublish(businessId);
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(jobId) && isAgencyAdmin();
+      }
+
+      // Per-Client Automation Settings (Auto-Publish restricted to Super Admin / Agency Admin)
+      match /automationSettings/{settingId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(settingId) &&
+          isValidAutomationSettings(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (
+            isAgencyAdmin() ||
+            (canManageBusiness(businessId) && incoming().autoPublishEnabled == false)
+          );
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(settingId) &&
+          isValidAutomationSettings(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAgencyAdmin() ||
+            (canManageBusiness(businessId) && incoming().autoPublishEnabled == existing().autoPublishEnabled)
+          );
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(settingId) && isAgencyAdmin();
+      }
+
+      // Project-Level Members (Managed by Admins & Account Managers)
+      match /members/{memberUid} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(memberUid) &&
+          isValidBusinessMember(incoming()) &&
+          incoming().uid == memberUid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          businessExists(businessId) &&
+          (
+            isAgencyAdmin() ||
+            (canManageBusiness(businessId) && incoming().role != 'owner')
+          );
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(memberUid) &&
+          isValidBusinessMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAgencyAdmin() ||
+            (
+              canManageBusiness(businessId) &&
+              memberUid != request.auth.uid &&
+              incoming().role != 'owner' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'displayName', 'updatedAt'])
+            )
+          );
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(memberUid) && (
+          isAgencyAdmin() || (canManageBusiness(businessId) && existing().role != 'owner')
+        );
+      }
+
+      // Social Accounts
+      match /socialAccounts/{accountId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(accountId) &&
+          isValidSocialAccount(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canManageBusiness(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(accountId) &&
+          isValidSocialAccount(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canManageBusiness(businessId);
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(accountId) && canManageBusiness(businessId);
+      }
+
+      // Analytics Snapshots
+      match /analyticsSnapshots/{snapshotId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(snapshotId) &&
+          isValidAnalyticsSnapshot(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          canCreateReportOrAnalysis(businessId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(snapshotId) && isAgencyAdmin();
+      }
+
+      // Social Posts
+      match /posts/{postId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(postId) &&
+          isValidSocialPost(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (canCreateReportOrAnalysis(businessId) || canCreateOrEditContent(businessId));
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(postId) &&
+          isValidSocialPost(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (canCreateReportOrAnalysis(businessId) || canCreateOrEditContent(businessId));
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(postId) && canManageBusiness(businessId);
+      }
+
+      // Competitors
+      match /competitors/{competitorId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(competitorId) &&
+          isValidCompetitor(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canCreateReportOrAnalysis(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(competitorId) &&
+          isValidCompetitor(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canCreateReportOrAnalysis(businessId);
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(competitorId) && canCreateReportOrAnalysis(businessId);
+      }
+
+      // Audience Profiles
+      match /audienceProfiles/{profileId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(profileId) &&
+          isValidAudienceProfile(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canCreateReportOrAnalysis(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(profileId) &&
+          isValidAudienceProfile(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canCreateReportOrAnalysis(businessId);
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(profileId) && canManageBusiness(businessId);
+      }
+
+      // Content Ideas
+      match /contentIdeas/{ideaId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(ideaId) &&
+          isValidContentIdea(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canCreateOrEditContent(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(ideaId) &&
+          isValidContentIdea(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canCreateOrEditContent(businessId);
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(ideaId) && canCreateOrEditContent(businessId);
+      }
+
+      // Campaigns (Terminal State Locking on 'completed')
+      match /campaigns/{campaignId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(campaignId) &&
+          isValidCampaign(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canManageBusiness(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(campaignId) &&
+          isValidCampaign(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            isAgencyAdmin() ||
+            (existing().status != 'completed' && canManageBusiness(businessId))
+          );
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(campaignId) && isAgencyAdmin();
+      }
+
+      // AI Recommendations
+      match /aiRecommendations/{recId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(recId) &&
+          isValidAIRecommendation(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          (canCreateReportOrAnalysis(businessId) || canCreateOrEditContent(businessId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(recId) && isAgencyAdmin();
+      }
+
+      // AI Conversations & Messages
+      match /conversations/{convId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(convId) &&
+          isValidAIConversation(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isInternalAgencyStaff() && canReadBusiness(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(convId) &&
+          isValidAIConversation(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isInternalAgencyStaff() && canReadBusiness(businessId);
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(convId) && canManageBusiness(businessId);
+
+        match /messages/{msgId} {
+          allow get, list: if isSignedIn() && canReadBusiness(businessId);
+          allow create: if isVerifiedUser() &&
+            isValidId(businessId) &&
+            isValidId(convId) &&
+            isValidId(msgId) &&
+            isValidAIConversationMessage(incoming()) &&
+            incoming().ownerId == request.auth.uid &&
+            incoming().createdAt == request.time &&
+            isInternalAgencyStaff() && canReadBusiness(businessId);
+          allow update: if false;
+          allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(convId) && isValidId(msgId) && isAgencyAdmin();
+        }
+      }
+
+      // Reports
+      match /reports/{reportId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(reportId) &&
+          isValidReport(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          canCreateReportOrAnalysis(businessId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(reportId) && isAgencyAdmin();
+      }
+
+      // Notifications
+      match /notifications/{notifId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(notifId) &&
+          isValidNotification(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isInternalAgencyStaff() && canReadBusiness(businessId);
+        allow update: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(notifId) &&
+          isValidNotification(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          canReadBusiness(businessId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+        allow delete: if isVerifiedUser() && isValidId(businessId) && isValidId(notifId) && canManageBusiness(businessId);
+      }
+
+      // Project Audit Logs — Strictly Append-Only
+      match /auditLogs/{logId} {
+        allow get, list: if isSignedIn() && canReadBusiness(businessId);
+        allow create: if isVerifiedUser() &&
+          isValidId(businessId) &&
+          isValidId(logId) &&
+          isValidAuditLog(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          isInternalAgencyStaff() && canReadBusiness(businessId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}
